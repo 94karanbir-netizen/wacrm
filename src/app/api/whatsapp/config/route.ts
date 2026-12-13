@@ -212,6 +212,12 @@ export async function GET() {
   }
 }
 
+// TODO(embedded-signup): customers connect their number manually through
+// this route today (paste Phone number ID / WABA ID / token). Once the
+// operator's Meta app is approved as a Tech Provider, add Meta Embedded
+// Signup (one-click "Connect WhatsApp") that ends by saving the same
+// whatsapp_config row. See docs/meta-embedded-signup.md. Plan limit
+// wabaNumbers is 1 because whatsapp_config is unique per account.
 /**
  * POST /api/whatsapp/config
  *
