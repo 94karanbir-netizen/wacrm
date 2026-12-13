@@ -33,6 +33,7 @@ import {
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { getT } from "@/lib/i18n/translate";
+import { assertUnderLimit, PlanLimitError, planLimitResponse } from "@/lib/billing/enforce";
 
 const t = getT("Api");
 
@@ -217,6 +218,15 @@ export async function POST(request: Request) {
       label = trimmed === "" ? null : trimmed;
     }
 
+    // Plan limit on seats: current members + still-open invites + this one.
+    const { count: openInvites } = await ctx.supabase
+      .from("account_invitations")
+      .select("id", { count: "exact", head: true })
+      .eq("account_id", ctx.accountId)
+      .is("accepted_at", null)
+      .gt("expires_at", new Date().toISOString());
+    await assertUnderLimit(ctx.accountId, "seats", { extra: openInvites ?? 0 });
+
     const { token, hash } = generateInviteToken();
 
     const { data, error } = await ctx.supabase
@@ -251,6 +261,7 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (err) {
+    if (err instanceof PlanLimitError) return planLimitResponse(err);
     return toErrorResponse(err);
   }
 }

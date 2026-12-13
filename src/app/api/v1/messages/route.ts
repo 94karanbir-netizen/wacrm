@@ -43,6 +43,7 @@ import {
 } from '@/lib/whatsapp/send-message';
 import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive';
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver';
+import { consumeUsage, refundUsage, usageDeniedMessage } from '@/lib/billing/enforce';
 
 export async function POST(request: Request) {
   try {
@@ -117,6 +118,16 @@ export async function POST(request: Request) {
       );
     }
 
+    // Plan limit: outgoing messages per month (src/config/plans.ts).
+    const usage = await consumeUsage(ctx.accountId, 'messages_sent', 1);
+    if (!usage.allowed) {
+      return fail(
+        usage.reason ?? 'limit_reached',
+        usageDeniedMessage('messages_sent', usage),
+        402
+      );
+    }
+
     const result = await sendMessageToConversation(
       ctx.supabase,
       ctx.accountId,
@@ -137,7 +148,10 @@ export async function POST(request: Request) {
             ? body.reply_to_message_id
             : null,
       }
-    );
+    ).catch(async (sendErr: unknown) => {
+      await refundUsage(ctx.accountId, 'messages_sent', 1);
+      throw sendErr;
+    });
 
     return ok(
       {
