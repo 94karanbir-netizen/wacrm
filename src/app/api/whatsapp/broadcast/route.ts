@@ -16,6 +16,7 @@ import {
   RATE_LIMITS,
 } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
+import { consumeUsage, refundUsage, usageDeniedMessage } from '@/lib/billing/enforce'
 
 const t = getT('Api')
 
@@ -163,6 +164,16 @@ export async function POST(request: Request) {
     }
     const templateRow = resolvedTemplate.row
 
+    // Plan limit: reserve one outgoing message per recipient up front;
+    // failed sends are refunded after the loop.
+    const usage = await consumeUsage(accountId, 'messages_sent', recipients.length)
+    if (!usage.allowed) {
+      return NextResponse.json(
+        { error: usageDeniedMessage('messages_sent', usage), code: usage.reason },
+        { status: 402 }
+      )
+    }
+
     const results: BroadcastResult[] = []
     let sentCount = 0
     let failedCount = 0
@@ -233,6 +244,10 @@ export async function POST(request: Request) {
         })
         failedCount++
       }
+    }
+
+    if (failedCount > 0) {
+      await refundUsage(accountId, 'messages_sent', failedCount)
     }
 
     return NextResponse.json({

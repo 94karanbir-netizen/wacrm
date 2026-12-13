@@ -30,6 +30,15 @@ website, self-host docs and comparison guides are at
 > Shopify app or wacrm.net. Those are separate products with a similar
 > name; this project is the open-source one at wacrm.tech.
 
+## SaaS edition (this fork)
+
+This fork turns wacrm into a paid, multi-customer product under your own brand:
+self sign-up with a 14-day trial, Basic / Pro / Business plans with server-side
+limits, Razorpay subscription billing, an optional built-in AI key metered per
+account, and a super-admin page. **Start with [MVP-SETUP.md](./MVP-SETUP.md)**
+(plain-English, step by step). Brand name/logo: `src/config/brand.ts`. Prices and
+limits: `src/config/plans.ts`. Credit to the original project: see [NOTICE](./NOTICE).
+
 ## How wacrm compares
 
 | | wacrm | Hosted WhatsApp CRMs (Kommo, Trengo, respond.io, WATI) |

@@ -11,6 +11,7 @@ import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
+import { consumeUsage, refundUsage, usageDeniedMessage } from '@/lib/billing/enforce'
 
 const t = getT('Api')
 
@@ -107,7 +108,24 @@ export async function POST(request: Request) {
       knowledge,
     })
 
-    const { text, usage } = await generateReply({ config, systemPrompt, messages })
+    // Built-in AI (platform key) is metered against the plan's monthly
+    // AI reply limit. Bring-your-own-key accounts aren't metered.
+    if (config.usesPlatformKey) {
+      const aiUsage = await consumeUsage(accountId, 'ai_replies', 1)
+      if (!aiUsage.allowed) {
+        return NextResponse.json(
+          { error: usageDeniedMessage('ai_replies', aiUsage), code: aiUsage.reason },
+          { status: 402 },
+        )
+      }
+    }
+
+    const { text, usage } = await generateReply({ config, systemPrompt, messages }).catch(
+      async (genErr: unknown) => {
+        if (config.usesPlatformKey) await refundUsage(accountId, 'ai_replies', 1)
+        throw genErr
+      },
+    )
 
     // Record spend on the account's BYO key. Best-effort + via the
     // service role (the log has no `authenticated` INSERT policy). This

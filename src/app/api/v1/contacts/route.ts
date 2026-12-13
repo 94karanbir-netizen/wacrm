@@ -27,6 +27,7 @@ import {
   ContactError,
   contactSearchFilter,
 } from '@/lib/api/v1/contacts';
+import { assertUnderLimit, PlanLimitError } from '@/lib/billing/enforce';
 
 export async function GET(request: Request) {
   try {
@@ -109,6 +110,12 @@ export async function POST(request: Request) {
       return fail('bad_request', "'phone' is required", 400);
     }
 
+    // Plan limit on contacts. Service-role inserts aren't policed by the
+    // DB trigger (so inbound WhatsApp customers are never dropped), so the
+    // public API checks here. Note: at the limit this also blocks
+    // re-posting an existing phone — upgrade or delete contacts first.
+    await assertUnderLimit(ctx.accountId, 'contacts');
+
     const auditUserId = await resolveAuditUserId(ctx.supabase, ctx.accountId);
 
     const { id, created } = await findOrCreateContact(
@@ -137,6 +144,9 @@ export async function POST(request: Request) {
     const contact = await getContactById(ctx.supabase, ctx.accountId, id);
     return ok(contact, created ? 201 : 200);
   } catch (err) {
+    if (err instanceof PlanLimitError) {
+      return fail(err.code, err.message, err.status);
+    }
     if (err instanceof ContactError) {
       return fail(
         err.status === 400 ? 'bad_request' : 'internal',

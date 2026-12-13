@@ -42,6 +42,13 @@ import {
   deliverBroadcast,
   BroadcastError,
 } from '@/lib/whatsapp/broadcast-core';
+import {
+  assertUnderLimit,
+  consumeUsage,
+  refundUsage,
+  usageDeniedMessage,
+  PlanLimitError,
+} from '@/lib/billing/enforce';
 
 export async function POST(request: Request) {
   try {
@@ -59,6 +66,19 @@ export async function POST(request: Request) {
       typeof body.template_name === 'string' ? body.template_name : '';
     const recipients = Array.isArray(body.recipients) ? body.recipients : [];
 
+    // Plan limits (the DB trigger only polices dashboard inserts):
+    // broadcasts per month, then one outgoing message per recipient.
+    await assertUnderLimit(ctx.accountId, 'broadcastsPerMonth');
+    const reserved = recipients.length;
+    const usage = await consumeUsage(ctx.accountId, 'messages_sent', reserved);
+    if (!usage.allowed) {
+      return fail(
+        usage.reason ?? 'limit_reached',
+        usageDeniedMessage('messages_sent', usage),
+        402
+      );
+    }
+
     const auditUserId = await resolveAuditUserId(ctx.supabase, ctx.accountId);
 
     const plan = await createBroadcast(ctx.supabase, ctx.accountId, auditUserId, {
@@ -72,7 +92,13 @@ export async function POST(request: Request) {
         to: typeof r?.to === 'string' ? r.to : '',
         params: Array.isArray(r?.params) ? r.params : undefined,
       })),
+    }).catch(async (createErr: unknown) => {
+      await refundUsage(ctx.accountId, 'messages_sent', reserved);
+      throw createErr;
     });
+    if (plan.planned.length < reserved) {
+      await refundUsage(ctx.accountId, 'messages_sent', reserved - plan.planned.length);
+    }
 
     // Fan out after the response is sent. Uses the same service-role
     // client — no request-scoped auth needed for the Meta calls or
@@ -91,6 +117,9 @@ export async function POST(request: Request) {
       202
     );
   } catch (err) {
+    if (err instanceof PlanLimitError) {
+      return fail(err.code, err.message, err.status);
+    }
     if (err instanceof BroadcastError) {
       return fail(err.code, err.message, err.status);
     }

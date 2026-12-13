@@ -1,4 +1,5 @@
 import { getRequestConfig } from 'next-intl/server';
+import { brandMessages } from '@/config/brand';
 
 const SUPPORTED_LOCALES = ['en', 'pt', 'es', 'ko'] as const;
 
@@ -23,6 +24,7 @@ export default getRequestConfig(async () => {
 
   return {
     locale,
-    messages,
+    // Swap the upstream product name for the configured brand (src/config/brand.ts).
+    messages: brandMessages(messages),
   };
 });

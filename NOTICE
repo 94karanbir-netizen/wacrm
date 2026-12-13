@@ -1,0 +1,20 @@
+NOTICE
+
+This product ("YourBrand" — the name is configurable in src/config/brand.ts)
+is built on wacrm, an open-source CRM template for WhatsApp:
+
+    wacrm — https://github.com/ArnasDon/wacrm
+    Copyright (c) 2026 Arnas Donauskas
+    Licensed under the MIT License (see the LICENSE file in this repository)
+
+The MIT License permits use, modification, rebranding and commercial sale of
+the software, on the condition that the above copyright notice and the MIT
+permission notice are kept in all copies or substantial portions of the
+software. The original LICENSE file is therefore kept unchanged.
+
+Additions in this fork (SaaS plans and limits, Razorpay subscription billing,
+built-in AI key metering, super-admin page, branding config) are provided
+under the same MIT License.
+
+"WhatsApp" is a trademark of Meta Platforms, Inc. This product is not
+affiliated with, endorsed by, or sponsored by Meta.

@@ -13,6 +13,7 @@ import {
 } from '@/lib/whatsapp/send-message'
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
 import { getT } from '@/lib/i18n/translate'
+import { consumeUsage, refundUsage, usageDeniedMessage } from '@/lib/billing/enforce'
 
 const t = getT('Api')
 
@@ -156,6 +157,15 @@ export async function POST(request: Request) {
     // phone-variant retry, persists, pauses active flow runs). Its
     // `SendMessageError` carries a machine code + HTTP status; the
     // dashboard maps it to the internal `{ error }` shape.
+    // Plan limit: outgoing messages per month (src/config/plans.ts).
+    const usage = await consumeUsage(accountId, 'messages_sent', 1)
+    if (!usage.allowed) {
+      return NextResponse.json(
+        { error: usageDeniedMessage('messages_sent', usage), code: usage.reason },
+        { status: 402 }
+      )
+    }
+
     try {
       const result = await sendMessageToConversation(supabase, accountId, {
         conversationId,
@@ -179,6 +189,8 @@ export async function POST(request: Request) {
         whatsapp_message_id: result.whatsappMessageId,
       })
     } catch (err) {
+      // Not sent → give the unit back.
+      await refundUsage(accountId, 'messages_sent', 1)
       if (err instanceof SendMessageError) {
         return NextResponse.json(
           { error: err.message },
