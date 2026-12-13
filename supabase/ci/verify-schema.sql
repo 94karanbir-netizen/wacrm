@@ -37,6 +37,15 @@ BEGIN
     RAISE EXCEPTION 'the flow-media bucket row was not created (migration 016)';
   END IF;
 
+  -- SaaS billing (071): the trial trigger is what gives every self
+  -- sign-up a subscription row; without it limits are silently off.
+  IF to_regclass('public.account_subscriptions') IS NULL THEN
+    RAISE EXCEPTION 'public.account_subscriptions is missing — migration 071 did not apply';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'on_account_created_trial') THEN
+    RAISE EXCEPTION 'on_account_created_trial trigger is missing — migration 071 did not apply';
+  END IF;
+
   -- Account scoping (017) is load-bearing for every RLS policy.
   IF to_regclass('public.accounts') IS NULL THEN
     RAISE EXCEPTION 'public.accounts is missing — migration 017 did not apply';

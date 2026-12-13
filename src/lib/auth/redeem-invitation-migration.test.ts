@@ -14,6 +14,13 @@ const tablesWithoutDomainData = new Set([
   "account_invitations",
   "member_presence",
   "pending_message_statuses",
+  // Billing rows (migration 071) are not user data: every account gets a
+  // trial subscription row automatically, usage counters are metering,
+  // and billing_events only references accounts with ON DELETE SET NULL.
+  // Deleting an empty personal account on redeem may drop them.
+  "account_subscriptions",
+  "account_usage",
+  "billing_events",
 ]);
 
 function accountScopedTables(): Set<string> {
