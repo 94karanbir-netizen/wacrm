@@ -1,12 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import type { AiConfig } from './types'
+import { isPlatformProvider, platformAiKey, platformAiModel } from './platform-key'
 
 interface AiConfigRow {
   provider: 'openai' | 'anthropic' | 'openai_compatible'
   model: string
   base_url: string | null
-  api_key: string
+  api_key: string | null
+  use_platform_key?: boolean | null
   system_prompt: string | null
   is_active: boolean
   auto_reply_enabled: boolean
@@ -16,7 +18,7 @@ interface AiConfigRow {
 }
 
 const CONFIG_COLUMNS =
-  'provider, model, base_url, api_key, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, embeddings_api_key'
+  'provider, model, base_url, api_key, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, embeddings_api_key, use_platform_key'
 
 /**
  * Load and decrypt the account's AI config for *use* (draft or
@@ -48,6 +50,17 @@ export async function loadAiConfig(
   // The Playground passes requireActive:false so an admin can test the
   // agent before flipping the master switch on.
   if (requireActive && !row.is_active) return null
+
+  // Built-in AI: the operator's platform key, operator-chosen model.
+  // If the operator removed the env key, AI is simply "not configured".
+  const usePlatform = row.use_platform_key === true && isPlatformProvider(row.provider)
+  if (usePlatform) {
+    const platformKey = platformAiKey(row.provider)
+    if (!platformKey) return null
+    row.api_key = platformKey
+    row.model = platformAiModel(row.provider as 'openai' | 'anthropic')
+    row.base_url = null
+  }
   // Defensive: the column is NOT NULL, but a partial write / manual DB
   // edit could leave it empty. Treat a missing key as "not configured"
   // rather than letting decrypt() throw on null.
@@ -74,13 +87,14 @@ export async function loadAiConfig(
     provider: row.provider,
     model: row.model,
     baseUrl: row.base_url,
-    apiKey: decrypt(row.api_key),
+    apiKey: usePlatform ? row.api_key : decrypt(row.api_key),
     systemPrompt: row.system_prompt,
     isActive: row.is_active,
     autoReplyEnabled: row.auto_reply_enabled,
     autoReplyMaxPerConversation: row.auto_reply_max_per_conversation,
     handoffAgentId: row.handoff_agent_id,
     embeddingsApiKey,
+    ...(usePlatform ? { usesPlatformKey: true } : {}),
   }
 }
 

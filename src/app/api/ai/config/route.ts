@@ -12,6 +12,12 @@ import { AiError, type AiProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
 import { getT } from '@/lib/i18n/translate'
+import {
+  isPlatformProvider,
+  platformAiAvailability,
+  platformAiKey,
+  platformAiModel,
+} from '@/lib/ai/platform-key'
 
 const t = getT('Api')
 
@@ -35,7 +41,7 @@ export async function GET() {
       // `api_key` is selected only to derive `has_key` — it is stripped
       // out below and never returned to the client.
       .select(
-        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, api_key, embeddings_api_key',
+        'provider, model, base_url, system_prompt, is_active, auto_reply_enabled, auto_reply_max_per_conversation, handoff_agent_id, api_key, embeddings_api_key, use_platform_key',
       )
       .eq('account_id', accountId)
       .maybeSingle()
@@ -48,14 +54,25 @@ export async function GET() {
       )
     }
 
-    if (!data) return NextResponse.json({ configured: false })
+    const availability = platformAiAvailability()
+    const platform_ai = {
+      openai: availability.openai,
+      anthropic: availability.anthropic,
+      openai_model: availability.openai ? platformAiModel('openai') : null,
+      anthropic_model: availability.anthropic ? platformAiModel('anthropic') : null,
+    }
+
+    if (!data) return NextResponse.json({ configured: false, platform_ai })
     // The keys are selected only to derive the has_* flags; neither is
     // returned to the client.
     const { api_key, embeddings_api_key, ...safe } = data
     return NextResponse.json({
       configured: true,
-      has_key: !!api_key,
+      // On built-in AI the account has no key of its own, but AI is set up.
+      has_key: !!api_key || safe.use_platform_key === true,
+      has_own_key: !!api_key,
       has_embeddings_key: !!embeddings_api_key,
+      platform_ai,
       ...safe,
     })
   } catch (err) {
@@ -120,6 +137,45 @@ export async function POST(request: Request) {
         .maybeSingle()
       if (!member) return bad(t('ai.handoffNotMember'))
       handoffAgentId = rawHandoff
+    }
+
+    // ---- Built-in AI (operator's platform key) --------------------
+    // No customer key, no provider round-trip, operator-chosen model.
+    // Metered against the plan's AI reply limit at generation time.
+    if (body.use_platform_key === true) {
+      if (!isPlatformProvider(provider) || !platformAiKey(provider)) {
+        return bad('Built-in AI is not available for this provider. Choose another provider or use your own API key.')
+      }
+      const platformRow: Record<string, unknown> = {
+        provider,
+        model: platformAiModel(provider),
+        base_url: null,
+        system_prompt: systemPrompt,
+        is_active: isActive,
+        auto_reply_enabled: autoReplyEnabled,
+        auto_reply_max_per_conversation: maxPer,
+        use_platform_key: true,
+      }
+      if (handoffProvided) platformRow.handoff_agent_id = handoffAgentId
+      const { data: existingRow } = await supabase
+        .from('ai_configs')
+        .select('id')
+        .eq('account_id', accountId)
+        .maybeSingle()
+      // Any stored BYO key is kept (not cleared) so switching back is easy.
+      const { error: saveErr } = existingRow
+        ? await supabase.from('ai_configs').update(platformRow).eq('account_id', accountId)
+        : await supabase.from('ai_configs').insert({
+            account_id: accountId,
+            created_by: userId,
+            api_key: null,
+            ...platformRow,
+          })
+      if (saveErr) {
+        console.error('[ai/config POST] platform save error:', saveErr)
+        return NextResponse.json({ error: t('ai.saveConfigFailed') }, { status: 500 })
+      }
+      return NextResponse.json({ success: true })
     }
 
     const rawKey = typeof body.api_key === 'string' ? body.api_key.trim() : ''
@@ -231,6 +287,7 @@ export async function POST(request: Request) {
       is_active: isActive,
       auto_reply_enabled: autoReplyEnabled,
       auto_reply_max_per_conversation: maxPer,
+      use_platform_key: false,
     }
     // Only touch the handoff target when the form actually sent the field,
     // so a partial save (e.g. flipping a toggle) doesn't wipe it.

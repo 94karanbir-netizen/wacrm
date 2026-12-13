@@ -13,6 +13,7 @@ import {
 } from '@/lib/flows/meta-send'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import { consumeUsage, refundUsage } from '@/lib/billing/enforce'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -112,6 +113,19 @@ export async function dispatchInboundToAiReply(
       return
     }
 
+    // Built-in AI (platform key): metered against the plan's monthly AI
+    // reply limit. Over the limit (or trial ended) → no auto-reply; the
+    // inbound still sits in the inbox for a human.
+    if (config.usesPlatformKey) {
+      const aiUsage = await consumeUsage(accountId, 'ai_replies', 1)
+      if (!aiUsage.allowed) {
+        console.warn(
+          `[ai auto-reply] account ${accountId} is out of built-in AI replies (${aiUsage.reason}) — skipping.`,
+        )
+        return
+      }
+    }
+
     // Every gate has passed — we're committed to attempting a reply, so
     // show the customer "typing…" (and mark their message read) while the
     // retrieval + LLM round trips run. Meta clears the indicator after
@@ -140,6 +154,9 @@ export async function dispatchInboundToAiReply(
       config,
       systemPrompt,
       messages,
+    }).catch(async (genErr: unknown) => {
+      if (config.usesPlatformKey) await refundUsage(accountId, 'ai_replies', 1)
+      throw genErr
     })
 
     // Record token spend on the account's BYO key. Fire-and-forget so it

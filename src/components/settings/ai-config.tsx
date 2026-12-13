@@ -32,6 +32,7 @@ import type { AccountMember } from '@/types';
 import { fetchAccountMembers, memberLabel } from '@/lib/account/members';
 import { useTranslations } from 'next-intl';
 import { invalidateAiAccountStatus } from '@/lib/ai/account-status-cache';
+import { BRAND } from '@/config/brand';
 
 const MASKED_KEY = '••••••••••••••••';
 
@@ -75,6 +76,14 @@ export function AiConfig() {
   const [isActive, setIsActive] = useState(false);
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
   const [maxPerConversation, setMaxPerConversation] = useState(3);
+  // Built-in AI: the operator's platform key, metered against the plan.
+  const [usePlatformKey, setUsePlatformKey] = useState(false);
+  const [platformAi, setPlatformAi] = useState<{
+    openai: boolean;
+    anthropic: boolean;
+    openai_model: string | null;
+    anthropic_model: string | null;
+  } | null>(null);
   // Empty string = leave unassigned (shared queue).
   const [handoffAgentId, setHandoffAgentId] = useState('');
   const [members, setMembers] = useState<AccountMember[]>([]);
@@ -94,8 +103,10 @@ export function AiConfig() {
         toast.error(data.error ?? t('loadFailed'));
         return;
       }
+      setPlatformAi(data.platform_ai ?? null);
       if (data.configured) {
         setConfigured(true);
+        setUsePlatformKey(Boolean(data.use_platform_key));
         setProvider(data.provider);
         setModel(data.model);
         setBaseUrl(data.base_url ?? '');
@@ -157,6 +168,7 @@ export function AiConfig() {
     auto_reply_enabled: autoReplyEnabled,
     auto_reply_max_per_conversation: maxPerConversation,
     handoff_agent_id: handoffAgentId || null,
+    use_platform_key: usePlatformKey,
   });
 
   const handleTest = async () => {
@@ -183,15 +195,15 @@ export function AiConfig() {
   };
 
   const handleSave = async () => {
-    if (!model.trim()) {
+    if (!usePlatformKey && !model.trim()) {
       toast.error(t('missingModel'));
       return;
     }
-    if (provider === 'openai_compatible' && !baseUrl.trim()) {
+    if (!usePlatformKey && provider === 'openai_compatible' && !baseUrl.trim()) {
       toast.error(t('missingBaseUrl'));
       return;
     }
-    if (!configured && !keyEdited) {
+    if (!usePlatformKey && !configured && !keyEdited) {
       toast.error(t('missingApiKey'));
       return;
     }
@@ -257,6 +269,9 @@ export function AiConfig() {
   }
 
   const disabled = !canEdit || saving;
+  const platformAvailable = !!(platformAi?.openai || platformAi?.anthropic);
+  const platformProviderOk = (p: AiProvider) =>
+    (p === 'openai' && !!platformAi?.openai) || (p === 'anthropic' && !!platformAi?.anthropic);
 
   return (
     <div>
@@ -282,6 +297,29 @@ export function AiConfig() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {platformAvailable && (
+              <div className="flex items-center justify-between gap-4 rounded-md border border-primary/30 bg-primary/5 p-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Use {BRAND.name} built-in AI
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    No API key needed. Replies count toward your plan&apos;s monthly AI reply limit (see Billing).
+                    Turn off to use your own OpenAI / Anthropic key instead.
+                  </p>
+                </div>
+                <Switch
+                  checked={usePlatformKey}
+                  onCheckedChange={(on) => {
+                    setUsePlatformKey(on);
+                    if (on && !platformProviderOk(provider)) {
+                      setProvider(platformAi?.openai ? 'openai' : 'anthropic');
+                    }
+                  }}
+                  disabled={disabled}
+                />
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>{t('provider')}</Label>
@@ -298,13 +336,23 @@ export function AiConfig() {
                     <SelectItem value="anthropic">
                       {PROVIDER_LABEL.anthropic}
                     </SelectItem>
-                    <SelectItem value="openai_compatible">
-                      {t('providerOpenAiCompatible')}
-                    </SelectItem>
+                    {!usePlatformKey && (
+                      <SelectItem value="openai_compatible">
+                        {t('providerOpenAiCompatible')}
+                      </SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
 
+              {usePlatformKey ? (
+                <div className="space-y-2">
+                  <Label>{t('model')}</Label>
+                  <p className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">
+                    {(provider === 'anthropic' ? platformAi?.anthropic_model : platformAi?.openai_model) ?? '—'} (managed by {BRAND.name})
+                  </p>
+                </div>
+              ) : (
               <div className="space-y-2">
                 <Label htmlFor="ai-model">{t('model')}</Label>
                 <Input
@@ -315,8 +363,9 @@ export function AiConfig() {
                   disabled={disabled}
                 />
               </div>
+              )}
 
-              {provider === 'openai_compatible' && (
+              {!usePlatformKey && provider === 'openai_compatible' && (
                 <div className="space-y-2">
                   <Label htmlFor="ai-base-url">{t('baseUrl')}</Label>
                   <Input
@@ -332,6 +381,7 @@ export function AiConfig() {
               )}
             </div>
 
+            {!usePlatformKey && (
             <div className="space-y-2">
               <Label htmlFor="ai-key">{t('apiKey')}</Label>
               <div className="flex gap-2">
@@ -381,6 +431,8 @@ export function AiConfig() {
                 </Button>
               </div>
             </div>
+
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="ai-embeddings-key">

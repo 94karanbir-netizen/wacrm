@@ -31,6 +31,9 @@ export interface AiConfig {
    *  knowledge base is embedded and semantic retrieval turns on; when
    *  null, retrieval falls back to lexical full-text search. */
   embeddingsApiKey: string | null
+  /** True when `apiKey` is the operator's platform key (built-in AI),
+   *  which is metered against the plan's AI reply limit. */
+  usesPlatformKey?: boolean
 }
 
 /** A single conversation turn in the shape both providers accept. */
