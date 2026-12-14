@@ -78,7 +78,7 @@ function SignupPageInner() {
       : "/dashboard";
     const emailRedirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -92,6 +92,16 @@ function SignupPageInner() {
     if (error) {
       setError(error.message);
       setLoading(false);
+      return;
+    }
+
+    // When email confirmation is disabled in Supabase (autoconfirm),
+    // signUp returns a session right away: the user is already signed
+    // in, so take them straight to the dashboard (or the invite page)
+    // instead of telling them to check an email that was never sent.
+    // Only show the "check your email" card when no session came back.
+    if (data.session) {
+      window.location.assign(next);
       return;
     }
 
